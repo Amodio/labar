@@ -6,6 +6,7 @@
 #include <wayland-client.h>
 #include "calendar-popup.h"
 #include "config.h"
+#include "cursor-shape-v1-protocol.h"
 #include "exec.h"
 #include "tray.h"
 #include "widget-date.h"
@@ -20,6 +21,9 @@ extern void draw_text(uint32_t *data, int width, int height, const char *text,
 extern int buffer_scale; // HiDPI scale factor (1 = normal, 2 = 2x HiDPI)
 extern int phys_width;	 // Physical buffer width  (surf_width  * buffer_scale)
 extern int phys_height;	 // Physical buffer height (surf_height * buffer_scale)
+
+extern struct wp_cursor_shape_manager_v1 *cursor_shape_manager;
+extern struct wp_cursor_shape_device_v1 *cursor_shape_device;
 
 // Convenience: index of first app slot and helper to map slot → app index
 /* get_app_first_slot() is defined in main.c and exported via seat.h */
@@ -53,6 +57,10 @@ pointer_enter(void *data, struct wl_pointer *wl_pointer, uint32_t serial,
 	(void)wl_pointer;
 	(void)serial;
 	pointer_surface = surface;
+	if (cursor_shape_device) {
+		wp_cursor_shape_device_v1_set_shape(cursor_shape_device, serial,
+			WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+	}
 	if (verbose >= 2)
 		printf("[DBG²] Pointer entered surface at (%.2f, %.2f)\n",
 			wl_fixed_to_double(surface_x), wl_fixed_to_double(surface_y));
@@ -848,6 +856,11 @@ seat_capabilities(void *data, struct wl_seat *seat, uint32_t capabilities)
 		if (!pointer) {
 			pointer = wl_seat_get_pointer(seat);
 			wl_pointer_add_listener(pointer, &pointer_listener, NULL);
+			if (cursor_shape_manager && !cursor_shape_device) {
+				cursor_shape_device =
+					wp_cursor_shape_manager_v1_get_pointer(cursor_shape_manager,
+						pointer);
+			}
 			if (verbose >= 2)
 				printf("[DBG²] Pointer capability detected and bound\n");
 		}
@@ -861,6 +874,10 @@ seat_capabilities(void *data, struct wl_seat *seat, uint32_t capabilities)
 				printf("[DBG²] Pointer capability lost — releasing\n");
 			wl_pointer_release(pointer);
 			pointer = NULL;
+			if (cursor_shape_device) {
+				wp_cursor_shape_device_v1_destroy(cursor_shape_device);
+				cursor_shape_device = NULL;
+			}
 		}
 	}
 }

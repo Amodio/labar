@@ -55,12 +55,16 @@ https://wayland.app/protocols/wlr-layer-shell-unstable-v1#compositor-support)**.
 | [fractional-scale-v1] | wayland staging |
 | [xdg-output-unstable-v1] | wayland unstable |
 | [wlr-layer-shell-v1] | wlr bundled |
+| [cursor-shape-v1]| wayland staging |
+| [tablet-unstable-v2]| wayland unstable |
 
 [xdg-shell]: https://wayland.app/protocols/xdg-shell
 [viewporter]: https://wayland.app/protocols/viewporter
 [fractional-scale-v1]: https://wayland.app/protocols/fractional-scale-v1
 [xdg-output-unstable-v1]: https://wayland.app/protocols/xdg-output-unstable-v1
 [wlr-layer-shell-v1]: https://wayland.app/protocols/wlr-layer-shell-unstable-v1
+[cursor-shape-v1]: https://wayland.app/protocols/cursor-shape-v1
+[tablet-unstable-v2]: https://wayland.app/protocols/tablet-unstable-v2
 
 > **Note:** a [merge request](
   https://gitlab.freedesktop.org/wayland/wayland-protocols/-/merge_requests/28)

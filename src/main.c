@@ -37,6 +37,8 @@
 #include "fractional-scale-v1-protocol.h"
 #include "viewporter-protocol.h"
 
+#include "cursor-shape-v1-protocol.h"
+
 // zxdg_output_manager_v1 for logical output geometry and output names.
 #include "xdg-output-unstable-v1-protocol.h"
 
@@ -79,6 +81,9 @@ struct wp_fractional_scale_v1 *fractional_scale_obj = NULL;
 struct wp_viewporter *viewporter = NULL;
 struct wp_viewport *viewport_obj = NULL;
 int using_fractional_scale = 0; // 1 when fractional protocol is active
+
+struct wp_cursor_shape_manager_v1 *cursor_shape_manager = NULL;
+struct wp_cursor_shape_device_v1 *cursor_shape_device = NULL;
 
 // ---------------------------------------------------------------------------
 // xdg-output-unstable-v1 — logical geometry and output names
@@ -2023,6 +2028,12 @@ registry_add(void *data, struct wl_registry *reg, uint32_t name,
 		// (wl_output may be announced before zxdg_output_manager_v1.)
 		if (output)
 			bind_xdg_output(output);
+	} else if (strcmp(interface, wp_cursor_shape_manager_v1_interface.name) ==
+		0) {
+		cursor_shape_manager = wl_registry_bind(reg, name,
+			&wp_cursor_shape_manager_v1_interface, 1);
+		if (verbose >= 2)
+			printf("[DBG²] Bound to wp_cursor_shape_manager_v1\n");
 	}
 }
 

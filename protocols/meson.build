@@ -11,6 +11,8 @@ protocols = [
   [ wp_dir, 'stable/xdg-shell/xdg-shell.xml' ],
   [ wp_dir, 'stable/viewporter/viewporter.xml' ],
   [ wp_dir, 'staging/fractional-scale/fractional-scale-v1.xml' ],
+  [ wp_dir, 'staging/cursor-shape/cursor-shape-v1.xml' ],
+  [ wp_dir, 'unstable/tablet/tablet-unstable-v2.xml' ], # for cursor-shape
   [ wp_dir, 'unstable/xdg-output/xdg-output-unstable-v1.xml' ],
   [ 'wlr-layer-shell-unstable-v1.xml' ],
 ]
