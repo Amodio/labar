@@ -40,6 +40,36 @@ extern void draw_icon(const char *path, uint32_t *data, int width, int height);
 #include <basu/sd-bus.h>
 #endif
 
+#ifdef HAVE_BASU
+/* basu does not export these validation helpers; provide simple fallbacks */
+static int
+basu_service_name_is_valid(const char *name)
+{
+	if (!name || !name[0])
+		return 0;
+	for (const char *p = name; *p; p++) {
+		if (*p == ' ' || *p == '\t' || *p == '\n')
+			return 0;
+	}
+	return 1;
+}
+
+static int
+basu_object_path_is_valid(const char *path)
+{
+	if (!path || path[0] != '/')
+		return 0;
+	for (const char *p = path; *p; p++) {
+		if (*p == ' ' || *p == '\t' || *p == '\n')
+			return 0;
+	}
+	return 1;
+}
+
+#define sd_bus_service_name_is_valid basu_service_name_is_valid
+#define sd_bus_object_path_is_valid basu_object_path_is_valid
+#endif
+
 #define WATCHER_NAME "org.kde.StatusNotifierWatcher"
 #define WATCHER_PATH "/StatusNotifierWatcher"
 #define WATCHER_IFACE "org.kde.StatusNotifierWatcher"

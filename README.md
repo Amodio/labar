@@ -96,7 +96,7 @@ On Alpine Linux:
 sudo apk add meson pkgconf wayland-dev wayland-protocols cairo-dev \
 librsvg-dev alsa-lib-dev scdoc clang-dev compiler-rt
 sudo apk add gtk4.0-dev # if you want the --config option
-sudo apk add elogind-dev # if you want the system tray, or: apk add basu-dev
+sudo apk add basu-dev # if you want the system tray, or: apk add elogind-dev
 ```
 
 ## Installation
