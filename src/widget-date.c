@@ -117,12 +117,12 @@ date_compute_tile_size(const Config *cfg)
 	cairo_surface_destroy(cs);
 
 	// Width: use x_advance (total pen movement) which is more reliable than
-	// ink width for multi-char strings.  Add 30% padding (15% each side).
+	// ink width for multi-char strings.  Add 10% padding (5% each side).
 	// Also account for x_bearing in case the first glyph has a left overhang.
 	double d_full = de.x_advance - de.x_bearing;
 	double t_full = te.x_advance - te.x_bearing;
 	double max_w = d_full > t_full ? d_full : t_full;
-	int w = (int)(max_w * 1.3) + 16; // explicit 8px padding each side
+	int w = (int)(max_w * 1.1) + 16; // explicit 8px padding each side
 
 	// Never go narrower than icon_size
 	int icon_size = (cfg && cfg->icon_size > 0) ? cfg->icon_size : 64;
