@@ -1,5 +1,5 @@
 project('labar', 'c',
-  version: '1.7.0',
+  version: '1.7.1',
   default_options: [
     'prefix=/usr',
     'c_std=c11',
