@@ -51,11 +51,14 @@ int get_date_slot_index(void);
 int get_volume_slot_index(void);
 int get_net_slot_index(void);
 int get_sysinfo_slot_index(void);
+int get_tray_slot_index(void);
 int get_app_first_slot(void);
 int get_slot_size(int slot_index, int is_vertical);
 int get_corner_flags(int slot_index);
 int get_offset_for_icon(int icon_index);
 int get_icon_at_position(double coord);
+// Best-effort global compositor coordinates of the bar's top-left corner
+void get_bar_origin(int *x, int *y);
 
 // Drawing functions (defined in main.c, used by seat.c)
 void draw_icon(const char *path, uint32_t *data, int width, int height);

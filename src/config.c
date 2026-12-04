@@ -616,6 +616,58 @@ free_applications(DesktopEntry **entries, int count)
 }
 
 // Free a Config struct
+// ---------------------------------------------------------------------------
+// app-badge option <-> string
+// ---------------------------------------------------------------------------
+static const char *const tray_badge_names[] = {
+	"top-left", "top-right", "center", "bottom-left", "bottom-right"};
+
+const char *
+tray_badge_to_string(TrayBadgePos pos)
+{
+	int p = (int)pos;
+	if (p < 0 || p > (int)TRAY_BADGE_BOTTOM_RIGHT)
+		p = (int)TRAY_BADGE_TOP_RIGHT;
+	return tray_badge_names[p];
+}
+
+// Normalise a value: lower-case, spaces/underscores become dashes.
+static void
+badge_normalise(const char *s, char buf[32])
+{
+	size_t n = 0;
+	for (; s && *s && n < 31; s++, n++) {
+		char c = *s;
+		if (c >= 'A' && c <= 'Z')
+			c = (char)(c + 32);
+		if (c == ' ' || c == '_')
+			c = '-';
+		buf[n] = c;
+	}
+	buf[n] = '\0';
+}
+
+TrayBadgePos
+tray_badge_from_string(const char *s)
+{
+	char buf[32];
+	badge_normalise(s, buf);
+	for (int i = 0; i <= (int)TRAY_BADGE_BOTTOM_RIGHT; i++)
+		if (strcmp(buf, tray_badge_names[i]) == 0)
+			return (TrayBadgePos)i;
+	return TRAY_BADGE_TOP_RIGHT;
+}
+
+// Spellings of "no badge" that older configurations put in app-badge=.
+static int
+badge_value_is_off(const char *s)
+{
+	char buf[32];
+	badge_normalise(s, buf);
+	return strcmp(buf, "off") == 0 || strcmp(buf, "none") == 0 ||
+		strcmp(buf, "false") == 0 || strcmp(buf, "no") == 0;
+}
+
 void
 free_config(Config *cfg)
 {
@@ -701,12 +753,20 @@ parse_config_file(FILE *fp)
 	cfg.date_time_color = 0;		// Falls back to WIDGET_DATE_TIME_COLOR
 	cfg.date_time_size = 0;			// Falls back to WIDGET_DATE_TIME_SIZE
 	cfg.date_bg_color = 0x33000000; // dark, 80% transparent by default
-	// Default order: sysinfo(0), net(1), apps(2), volume(3), date(4)
+	cfg.show_tray = 1;				// System tray on by default
+	cfg.tray_icon_size = 0;			// Falls back to 24 px
+	cfg.tray_show_passive = 0;		// Hide Status=Passive items by default
+	cfg.tray_bg_color = 0x33000000; // dark, 80% transparent by default
+	cfg.tray_badge_show = 1;		// overlay tray icons on apps
+	cfg.tray_badge_pos = TRAY_BADGE_TOP_RIGHT; // ... bottom-right by default
+	cfg.tray_badge_size = 0;				   // 0 = 40% of icon-size
+	// Default order: sysinfo(0), net(1), apps(2), volume(3), tray(4), date(5)
 	cfg.widget_order[0] = 0; // sysinfo
 	cfg.widget_order[1] = 1; // net
 	cfg.widget_order[2] = 2; // apps
 	cfg.widget_order[3] = 3; // volume
-	cfg.widget_order[4] = 4; // date
+	cfg.widget_order[4] = 4; // tray
+	cfg.widget_order[5] = 5; // date
 	if (!cfg.apps)
 		return cfg;
 
@@ -719,11 +779,12 @@ parse_config_file(FILE *fp)
 	int in_widget_net_section = 0;
 	int in_widget_sysinfo_section = 0;
 	int in_widget_volume_section = 0;
+	int in_widget_tray_section = 0;
 
 	// Track section-declaration order to derive widget_order[].
-	// Each element is a widget ID (0–4) in the order its section first appears.
+	// Each element is a widget ID (0–5) in the order its section first appears.
 	// -1 marks an unfilled slot.
-	int section_order[5] = {-1, -1, -1, -1, -1};
+	int section_order[WIDGET_COUNT] = {-1, -1, -1, -1, -1, -1};
 	int section_order_count = 0;
 
 	// Helper: record a widget/apps ID the first time its section is seen.
@@ -735,7 +796,7 @@ parse_config_file(FILE *fp)
 				_already = 1;                                                  \
 				break;                                                         \
 			}                                                                  \
-		if (!_already && section_order_count < 5)                              \
+		if (!_already && section_order_count < WIDGET_COUNT)                   \
 			section_order[section_order_count++] = (id);                       \
 	} while (0)
 
@@ -811,6 +872,7 @@ parse_config_file(FILE *fp)
 					in_widget_net_section = 0;
 					in_widget_sysinfo_section = 0;
 					in_widget_volume_section = 0;
+					in_widget_tray_section = 0;
 					if (verbose >= 2)
 						printf("[DBG²] Entering "
 							   "[global] section\n");
@@ -825,6 +887,7 @@ parse_config_file(FILE *fp)
 					in_widget_net_section = 0;
 					in_widget_sysinfo_section = 1;
 					in_widget_volume_section = 0;
+					in_widget_tray_section = 0;
 					RECORD_SECTION(0); // WIDGET_ID_SYSINFO
 					if (verbose >= 2)
 						printf("[DBG²] Entering [widget-sysinfo] section\n");
@@ -835,6 +898,7 @@ parse_config_file(FILE *fp)
 					in_widget_net_section = 1;
 					in_widget_sysinfo_section = 0;
 					in_widget_volume_section = 0;
+					in_widget_tray_section = 0;
 					RECORD_SECTION(1); // WIDGET_ID_NET
 					if (verbose >= 2)
 						printf("[DBG²] Entering [widget-net] section\n");
@@ -845,6 +909,7 @@ parse_config_file(FILE *fp)
 					in_widget_net_section = 0;
 					in_widget_sysinfo_section = 0;
 					in_widget_volume_section = 0;
+					in_widget_tray_section = 0;
 					RECORD_SECTION(2); // WIDGET_ID_APPS
 					if (verbose >= 2)
 						printf("[DBG²] Entering [apps] "
@@ -859,6 +924,7 @@ parse_config_file(FILE *fp)
 					in_widget_net_section = 0;
 					in_widget_sysinfo_section = 0;
 					in_widget_volume_section = 1;
+					in_widget_tray_section = 0;
 					RECORD_SECTION(3); // WIDGET_ID_VOLUME
 					if (verbose >= 2)
 						printf("[DBG²] Entering [widget-volume] section\n");
@@ -869,9 +935,21 @@ parse_config_file(FILE *fp)
 					in_widget_net_section = 0;
 					in_widget_sysinfo_section = 0;
 					in_widget_volume_section = 0;
-					RECORD_SECTION(4); // WIDGET_ID_DATE
+					in_widget_tray_section = 0;
+					RECORD_SECTION(5); // WIDGET_ID_DATE
 					if (verbose >= 2)
 						printf("[DBG²] Entering [widget-date] section\n");
+				} else if (strncmp(line, "[widget-tray]", 13) == 0) {
+					in_global_section = 0;
+					in_apps_section = 0;
+					in_widget_date_section = 0;
+					in_widget_net_section = 0;
+					in_widget_sysinfo_section = 0;
+					in_widget_volume_section = 0;
+					in_widget_tray_section = 1;
+					RECORD_SECTION(4); // WIDGET_ID_TRAY
+					if (verbose >= 2)
+						printf("[DBG²] Entering [widget-tray] section\n");
 				} else {
 					in_global_section = 0;
 					in_apps_section = 0;
@@ -879,6 +957,7 @@ parse_config_file(FILE *fp)
 					in_widget_net_section = 0;
 					in_widget_sysinfo_section = 0;
 					in_widget_volume_section = 0;
+					in_widget_tray_section = 0;
 					in_widget_sysinfo_section = 0;
 					if (verbose >= 2)
 						printf("[DBG²] Unknown "
@@ -999,6 +1078,12 @@ parse_config_file(FILE *fp)
 				if (verbose >= 2)
 					printf("[DBG²]   show-volume: %s\n",
 						cfg.show_volume ? "true" : "false");
+			} else if (strcmp(key, "show-tray") == 0) {
+				cfg.show_tray =
+					(strcmp(value, "true") == 0 || strcmp(value, "1") == 0);
+				if (verbose >= 2)
+					printf("[DBG²]   show-tray: %s\n",
+						cfg.show_tray ? "true" : "false");
 			} else if (strcmp(key, "widget-net-bg-color") == 0) {
 				const char *hex = value;
 				if (hex[0] == '#')
@@ -1161,6 +1246,57 @@ parse_config_file(FILE *fp)
 				if (verbose >= 2)
 					printf("[DBG²]   widget-net bg-color: 0x%08X\n",
 						cfg.net_bg_color);
+			}
+			continue;
+		}
+
+		// Handle [widget-tray] section
+		if (in_widget_tray_section) {
+			if (strcmp(key, "icon-size") == 0) {
+				cfg.tray_icon_size = atoi(value);
+				if (verbose >= 2)
+					printf("[DBG²]   widget-tray icon-size: %d\n",
+						cfg.tray_icon_size);
+			} else if (strcmp(key, "show-passive") == 0) {
+				cfg.tray_show_passive =
+					(strcmp(value, "true") == 0 || strcmp(value, "1") == 0);
+				if (verbose >= 2)
+					printf("[DBG²]   widget-tray show-passive: %s\n", value);
+			} else if (strcmp(key, "show-app-badge") == 0) {
+				cfg.tray_badge_show =
+					(strcmp(value, "true") == 0 || strcmp(value, "1") == 0);
+				if (verbose >= 2)
+					printf("[DBG²]   widget-tray show-app-badge: %s\n", value);
+			} else if (strcmp(key, "app-badge") == 0) {
+				// "off" used to be a position; keep honouring it.
+				if (badge_value_is_off(value))
+					cfg.tray_badge_show = 0;
+				else
+					cfg.tray_badge_pos = tray_badge_from_string(value);
+				if (verbose >= 2)
+					printf("[DBG²]   widget-tray app-badge: %s (shown: %d)\n",
+						tray_badge_to_string(cfg.tray_badge_pos),
+						cfg.tray_badge_show);
+			} else if (strcmp(key, "app-badge-size") == 0) {
+				cfg.tray_badge_size = atoi(value);
+				if (cfg.tray_badge_size < 0)
+					cfg.tray_badge_size = 0;
+				if (verbose >= 2)
+					printf("[DBG²]   widget-tray app-badge-size: %d\n",
+						cfg.tray_badge_size);
+			} else if (strcmp(key, "bg-color") == 0) {
+				const char *hex = value;
+				if (hex[0] == '#')
+					hex++;
+				unsigned long parsed = strtoul(hex, NULL, 16);
+				if (strlen(hex) <= 6)
+					cfg.tray_bg_color = 0xFF000000 | (unsigned int)parsed;
+				else
+					cfg.tray_bg_color =
+						((parsed & 0xFF) << 24) | ((parsed >> 8) & 0xFFFFFF);
+				if (verbose >= 2)
+					printf("[DBG²]   widget-tray bg-color: 0x%08X\n",
+						cfg.tray_bg_color);
 			}
 			continue;
 		}
@@ -1335,15 +1471,19 @@ parse_config_file(FILE *fp)
 	// Any widget IDs not seen in the file are appended in their default order.
 	if (section_order_count > 0) {
 		// Build a list of IDs missing from the file (in default order)
-		static const int default_order[5] = {0, 1, 2, 3, 4};
+		static const int default_order[WIDGET_COUNT] = {0, 1, 2, 3, 4, 5};
 		int filled = 0;
-		int result[5];
+		int result[WIDGET_COUNT];
+		int tray_seen = 0;
 		// First, copy the IDs seen in the file
-		for (int i = 0; i < section_order_count; i++)
+		for (int i = 0; i < section_order_count; i++) {
 			result[filled++] = section_order[i];
+			if (section_order[i] == 4) // WIDGET_ID_TRAY
+				tray_seen = 1;
+		}
 		// Then append any IDs not yet present, preserving default relative
 		// order
-		for (int d = 0; d < 5; d++) {
+		for (int d = 0; d < WIDGET_COUNT; d++) {
 			int id = default_order[d];
 			int seen = 0;
 			for (int k = 0; k < filled; k++)
@@ -1354,16 +1494,29 @@ parse_config_file(FILE *fp)
 			if (!seen)
 				result[filled++] = id;
 		}
-		for (int i = 0; i < 5; i++)
+		// Configs written before the tray existed have no [widget-tray]
+		// section; put the tray next to the clock instead of after it.
+		if (!tray_seen) {
+			int date_pos = -1;
+			for (int k = 0; k < filled; k++)
+				if (result[k] == 5) // WIDGET_ID_DATE
+					date_pos = k;
+			if (date_pos >= 0 && date_pos < filled - 1) {
+				memmove(&result[date_pos + 1], &result[date_pos],
+					(size_t)(filled - 1 - date_pos) * sizeof(int));
+				result[date_pos] = 4; // WIDGET_ID_TRAY
+			}
+		}
+		for (int i = 0; i < WIDGET_COUNT; i++)
 			cfg.widget_order[i] = result[i];
 		if (verbose >= 2) {
-			static const char *wnames[5] = {
-				"sysinfo", "net", "apps", "volume", "date"};
+			static const char *wnames[WIDGET_COUNT] = {
+				"sysinfo", "net", "apps", "volume", "tray", "date"};
 			printf("[DBG²]   widget-order (from sections): "
-				   "%s,%s,%s,%s,%s\n",
+				   "%s,%s,%s,%s,%s,%s\n",
 				wnames[cfg.widget_order[0]], wnames[cfg.widget_order[1]],
 				wnames[cfg.widget_order[2]], wnames[cfg.widget_order[3]],
-				wnames[cfg.widget_order[4]]);
+				wnames[cfg.widget_order[4]], wnames[cfg.widget_order[5]]);
 		}
 	}
 
@@ -1518,6 +1671,9 @@ write_default_config(DesktopEntry **entries, int count)
 	fprintf(fp, "show-volume=true\n");
 	fprintf(fp, "# show-date: show the date/time widget (last slot)\n");
 	fprintf(fp, "show-date=true\n");
+	fprintf(fp,
+		"# show-tray: show the system tray (StatusNotifierItem icons)\n");
+	fprintf(fp, "show-tray=true\n");
 	fprintf(fp, "\n[widget-sysinfo]\n");
 	fprintf(fp, "# percpu: true = per-core %% like top, false = system-wide\n");
 	fprintf(fp, "percpu=true\n");
@@ -1580,6 +1736,27 @@ write_default_config(DesktopEntry **entries, int count)
 	fprintf(fp, "\n[widget-volume]\n");
 	fprintf(fp, "# exec: command to run on right-click (empty to disable)\n");
 	fprintf(fp, "exec=foot -e alsamixer\n");
+	fprintf(fp, "\n[widget-tray]\n");
+	fprintf(fp, "# icon-size: tray icon size in pixels\n");
+	fprintf(fp, "icon-size=24\n");
+	fprintf(fp, "# show-passive: also show items that report themselves as\n");
+	fprintf(fp, "#   passive (applications usually hide those on purpose)\n");
+	fprintf(fp, "show-passive=false\n");
+	fprintf(fp,
+		"# show-app-badge: when an app in the dock also has a tray icon,\n");
+	fprintf(fp,
+		"#   draw that icon on top of the app's icon (and not in the tray)\n");
+	fprintf(fp, "show-app-badge=true\n");
+	fprintf(fp, "# app-badge: where on the app's icon.  One of: top-left,\n");
+	fprintf(fp, "#   top-right, center, bottom-left, bottom-right\n");
+	fprintf(fp, "app-badge=bottom-right\n");
+	fprintf(fp,
+		"# app-badge-size: badge size in pixels (0 = 40%% of icon-size)\n");
+	fprintf(fp, "app-badge-size=0\n");
+	fprintf(fp, "# bg-color: tile background color (#RRGGBBAA)\n");
+	fprintf(fp, "#   #00000094 = black 42%% transparent (default)\n");
+	fprintf(fp, "#   #00000000 = fully transparent\n");
+	fprintf(fp, "bg-color=#00000094\n");
 	fprintf(fp, "\n[widget-date]\n");
 	fprintf(fp, "# Date line (upper half of the tile)\n");
 	fprintf(fp, "# format: strftime(3) format string, e.g. \"%%a %%d %%B\"\n");

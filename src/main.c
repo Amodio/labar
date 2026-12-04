@@ -26,6 +26,7 @@
 #include "calendar-popup.h"
 #include "exec.h"
 #include "seat.h"
+#include "tray.h"
 #include "widget-date.h"
 #include "widget-net.h"
 #include "widget-sysinfo.h"
@@ -138,7 +139,8 @@ int last_hovered_icon = -1;
 #define WIDGET_ID_NET 1
 #define WIDGET_ID_APPS 2 // sentinel: marks the app-icons block position
 #define WIDGET_ID_VOLUME 3
-#define WIDGET_ID_DATE 4
+#define WIDGET_ID_TRAY 4 // StatusNotifierItem tray (see tray.c)
+#define WIDGET_ID_DATE 5
 
 static int
 widget_enabled(int id)
@@ -154,6 +156,9 @@ widget_enabled(int id)
 		return app_config.count > 0;
 	case WIDGET_ID_SYSINFO:
 		return app_config.show_sysinfo;
+	case WIDGET_ID_TRAY:
+		// The slot only exists while there is at least one icon to show.
+		return app_config.show_tray && tray_slot_length() > 0;
 	default:
 		return 0;
 	}
@@ -166,7 +171,7 @@ static int
 get_total_widget_count(void)
 {
 	int n = app_config.count;
-	for (int i = 0; i < 5; i++)
+	for (int i = 0; i < WIDGET_COUNT; i++)
 		if (app_config.widget_order[i] != WIDGET_ID_APPS &&
 			widget_enabled(app_config.widget_order[i]))
 			n++;
@@ -176,8 +181,9 @@ get_total_widget_count(void)
 // ---------------------------------------------------------------------------
 // slot_index_for_widget
 //
-// Walks widget_order[5].  The WIDGET_ID_APPS entry marks where the app block
-// sits.  Widgets before it are pre-app; widgets after it are post-app.
+// Walks widget_order[WIDGET_COUNT].  The WIDGET_ID_APPS entry marks where the
+// app block sits.  Widgets before it are pre-app; widgets after it are
+// post-app.
 // ---------------------------------------------------------------------------
 static int
 slot_index_for_widget(int id)
@@ -189,7 +195,7 @@ slot_index_for_widget(int id)
 	int post = 0; // enabled widgets between apps block and id
 	int past_apps = 0;
 
-	for (int i = 0; i < 5; i++) {
+	for (int i = 0; i < WIDGET_COUNT; i++) {
 		int wid = app_config.widget_order[i];
 		if (wid == WIDGET_ID_APPS) {
 			past_apps = 1;
@@ -235,6 +241,12 @@ get_sysinfo_slot_index(void)
 	return slot_index_for_widget(WIDGET_ID_SYSINFO);
 }
 
+int
+get_tray_slot_index(void)
+{
+	return slot_index_for_widget(WIDGET_ID_TRAY);
+}
+
 // ---------------------------------------------------------------------------
 // get_app_first_slot
 //
@@ -245,7 +257,7 @@ int
 get_app_first_slot(void)
 {
 	int pre = 0;
-	for (int i = 0; i < 5; i++) {
+	for (int i = 0; i < WIDGET_COUNT; i++) {
 		int wid = app_config.widget_order[i];
 		if (wid == WIDGET_ID_APPS)
 			break;
@@ -268,6 +280,9 @@ tile_has_bg(int slot_index)
 	int date_slot = get_date_slot_index();
 	int net_slot = get_net_slot_index();
 	int sysinfo_slot = get_sysinfo_slot_index();
+	int tray_slot = get_tray_slot_index();
+	if (tray_slot >= 0 && slot_index == tray_slot)
+		return app_config.tray_bg_color != 0;
 	if (slot_index == date_slot)
 		return app_config.date_bg_color != 0;
 	if (slot_index == net_slot)
@@ -317,7 +332,10 @@ fill_bg_gaps(int is_vertical, int icon_size_phys)
 		int net_s = get_net_slot_index();
 		int si_s = get_sysinfo_slot_index();
 		int date_s = get_date_slot_index();
-		if (i == net_s)
+		int tray_s = get_tray_slot_index();
+		if (tray_s >= 0 && i == tray_s)
+			bg_col = app_config.tray_bg_color;
+		else if (i == net_s)
 			bg_col = app_config.net_bg_color;
 		else if (i == si_s)
 			bg_col = app_config.sysinfo_bg_color;
@@ -336,9 +354,10 @@ fill_bg_gaps(int is_vertical, int icon_size_phys)
 		double bg_r = ((bg_col >> 16) & 0xFF) / 255.0;
 		double bg_g = ((bg_col >> 8) & 0xFF) / 255.0;
 		double bg_b = ((bg_col) & 0xFF) / 255.0;
-		uint32_t fill_px = ((uint8_t)(bg_a * 255) << 24) |
-			((uint8_t)(bg_r * bg_a * 255) << 16) |
-			((uint8_t)(bg_g * bg_a * 255) << 8) | (uint8_t)(bg_b * bg_a * 255);
+		uint32_t fill_px = ((uint32_t)(uint8_t)(bg_a * 255) << 24) |
+			((uint32_t)(uint8_t)(bg_r * bg_a * 255) << 16) |
+			((uint32_t)(uint8_t)(bg_g * bg_a * 255) << 8) |
+			(uint8_t)(bg_b * bg_a * 255);
 
 		// Premultiplied alpha blend into existing pixels
 		(void)fill_px; // use Cairo instead for correct alpha blend
@@ -373,6 +392,12 @@ fill_bg_gaps(int is_vertical, int icon_size_phys)
 int
 get_slot_size(int slot_index, int is_vertical)
 {
+	// The tray grows along the bar on both orientations: it packs several
+	// small icons per slot, so it is not bound to one icon_size cell.
+	int tray_slot = get_tray_slot_index();
+	if (tray_slot >= 0 && slot_index == tray_slot)
+		return tray_slot_length();
+
 	if (is_vertical)
 		return app_config.icon_size;
 
@@ -880,6 +905,205 @@ sysinfo_repaint_tile(struct wl_surface *wl_surf)
 }
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// System tray (StatusNotifierItem) — drawing and resizing
+//
+// The tray is the only slot whose length changes while labar runs.  tray.c
+// keeps a *committed* snapshot of its layout; everything here (slot sizes,
+// drawing, hit-testing) reads that snapshot, and tray_service() is the one
+// place that advances it — and only while a buffer exists, so the layout
+// can never get ahead of the buffer it is drawn into.
+// ---------------------------------------------------------------------------
+
+// Total length of the bar along its axis for the current layout.
+static int
+bar_span(int is_vertical)
+{
+	int total = get_total_widget_count();
+	int span = 0;
+	for (int i = 0; i < total; i++) {
+		if (i > 0)
+			span += app_config.icon_spacing;
+		span += get_slot_size(i, is_vertical);
+	}
+	return span;
+}
+
+// Render the tray slot into the shared pixel buffer.
+static void
+draw_tray_slot(int is_vertical)
+{
+	int slot = get_tray_slot_index();
+	if (slot < 0 || !pixels)
+		return;
+
+	int icon_size = app_config.icon_size * buffer_scale;
+	int len = tray_slot_length() * buffer_scale;
+	int tile_w = is_vertical ? icon_size : len;
+	int tile_h = is_vertical ? len : icon_size;
+	int offset = get_offset_for_icon(slot) * buffer_scale;
+
+	// The bar is resized whenever the tray length changes, so this fits.
+	// Never write outside the mapping if the compositor disagrees.
+	int avail_along = is_vertical ? phys_height : phys_width;
+	int avail_cross = is_vertical ? phys_width : phys_height;
+	if (offset + len > avail_along || icon_size > avail_cross)
+		return;
+
+	uint32_t *tile = calloc((size_t)tile_w * (size_t)tile_h, 4);
+	if (!tile)
+		return;
+	tray_draw_tile(tile, tile_w, tile_h, &app_config, get_corner_flags(slot));
+
+	for (int ty = 0; ty < tile_h; ty++) {
+		uint32_t *src = tile + (size_t)ty * tile_w;
+		uint32_t *dst = is_vertical ?
+			pixels + (size_t)(offset + ty) * phys_width :
+			pixels + (size_t)ty * phys_width + offset;
+		memcpy(dst, src, (size_t)tile_w * 4);
+	}
+	free(tile);
+}
+
+// Redraw the dock-app tiles whose tray badge appeared, vanished or changed.
+// Mirrors how layer_configure() and the hover code draw an app tile: icon,
+// badge, then the label if one is due.
+static void
+redraw_badged_app_tiles(int is_vertical)
+{
+	int icon_size = app_config.icon_size * buffer_scale;
+	int first_slot = get_app_first_slot();
+	int avail_along = is_vertical ? phys_height : phys_width;
+
+	for (int i = 0; i < app_config.count; i++) {
+		if (!tray_badge_dirty(i) || !app_config.apps[i]->icon)
+			continue;
+
+		int slot = first_slot + i;
+		int offset = get_offset_for_icon(slot) * buffer_scale;
+		if (offset + icon_size > avail_along || icon_size > phys_width ||
+			icon_size > phys_height)
+			continue; // not inside the current buffer
+
+		uint32_t *tile = calloc((size_t)icon_size * (size_t)icon_size, 4);
+		if (!tile)
+			continue;
+		draw_icon(app_config.apps[i]->icon, tile, icon_size, icon_size);
+		tray_draw_app_badge(i, tile, icon_size);
+
+		int show_label = app_config.label_mode == LABEL_MODE_ALWAYS ||
+			(app_config.label_mode == LABEL_MODE_HOVER &&
+				last_hovered_icon == slot);
+		if (show_label) {
+			int baseline = icon_size - app_config.label_offset * buffer_scale;
+			draw_text(tile, icon_size, icon_size, app_config.apps[i]->name,
+				baseline, app_config.label_color);
+		}
+
+		for (int ty = 0; ty < icon_size; ty++) {
+			uint32_t *src = tile + (size_t)ty * icon_size;
+			uint32_t *dst = is_vertical ?
+				pixels + (size_t)(offset + ty) * phys_width :
+				pixels + (size_t)ty * phys_width + offset;
+			memcpy(dst, src, (size_t)icon_size * 4);
+		}
+		free(tile);
+	}
+}
+
+// Repaint what a tray change touches without resizing the bar: the tray slot
+// and any dock-app tile whose badge changed.
+static void
+tray_repaint_tile(struct wl_surface *wl_surf)
+{
+	if (!buffer || !app_config.show_tray)
+		return;
+
+	int is_vertical = (app_config.position == POSITION_LEFT ||
+		app_config.position == POSITION_RIGHT);
+	draw_tray_slot(is_vertical);
+	redraw_badged_app_tiles(is_vertical);
+	fill_bg_gaps(is_vertical, app_config.icon_size * buffer_scale);
+
+	wl_surface_attach(wl_surf, buffer, 0, 0);
+	wl_surface_damage(wl_surf, 0, 0, surf_width, surf_height);
+	wl_surface_commit(wl_surf);
+}
+
+// The bar's length changed: drop the buffer and ask the compositor for the
+// new size.  layer_configure() then allocates a buffer of that size and
+// redraws every slot.
+static void
+relayout_bar(void)
+{
+	if (!layer_surface || !surface)
+		return;
+
+	int is_vertical = (app_config.position == POSITION_LEFT ||
+		app_config.position == POSITION_RIGHT);
+	int span = bar_span(is_vertical);
+	int cross = app_config.icon_size;
+
+	// Without a buffer the repaint helpers above become no-ops until the
+	// new configure arrives, so nothing blits into the old, wrong-sized map.
+	if (buffer) {
+		if (pixels && pixels_size) {
+			munmap(pixels, pixels_size);
+			pixels_size = 0;
+		}
+		wl_buffer_destroy(buffer);
+		buffer = NULL;
+		pixels = NULL;
+	}
+	last_hovered_icon = -1; // slot indices may have shifted
+
+	zwlr_layer_surface_v1_set_size(layer_surface, is_vertical ? cross : span,
+		is_vertical ? span : cross);
+	wl_surface_commit(surface);
+	// Nothing else may wake the loop before the compositor's answer is due
+	// (e.g. the last icon just left), so push the request out now.
+	wl_display_flush(display);
+}
+
+// Called once per main-loop iteration.  Services the tray's D-Bus traffic and
+// applies whatever it changed to the bar.
+static void
+tray_service(void)
+{
+	if (!app_config.show_tray)
+		return;
+
+	if (tray_is_active())
+		tray_process();
+
+	// Mid-resize or torn down: leave the changes pending.  The configure that
+	// finishes the resize wakes the loop and we pick them up on the next pass.
+	if (!buffer || !layer_surface)
+		return;
+
+	if (tray_layout_pending()) {
+		int is_vertical = (app_config.position == POSITION_LEFT ||
+			app_config.position == POSITION_RIGHT);
+		int old_span = bar_span(is_vertical);
+		tray_commit_layout();
+		int new_span = bar_span(is_vertical);
+		if (verbose)
+			printf(
+				"[DBG] Tray layout changed: %d icon(s), bar length %d -> %d\n",
+				tray_item_count(), old_span, new_span);
+		if (new_span != old_span) {
+			relayout_bar();
+		} else {
+			// Same size, different icons: redraw in place.
+			tray_repaint_tile(surface);
+			wl_display_flush(display);
+		}
+	} else if (tray_take_repaint()) {
+		tray_repaint_tile(surface);
+		wl_display_flush(display);
+	}
+}
+
 // Called by the compositor when it assigns dimensions to our layer surface.
 // This is where we create the SHM buffer and perform the first render.
 static void
@@ -937,6 +1161,9 @@ layer_configure(void *data, struct zwlr_layer_surface_v1 *surf, uint32_t serial,
 					// Draw the SVG onto the tile buffer
 					draw_icon(app_config.apps[i]->icon, tile_data, icon_size,
 						icon_size);
+
+					// Tray icon of this app on top of its icon, if it has one
+					tray_draw_app_badge(i, tile_data, icon_size);
 
 					// Draw the label only when label_mode is ALWAYS
 					if (app_config.label_mode == LABEL_MODE_ALWAYS) {
@@ -1021,6 +1248,8 @@ layer_configure(void *data, struct zwlr_layer_surface_v1 *surf, uint32_t serial,
 					free(tile);
 				}
 			}
+			// Draw tray widget tile if it has icons
+			draw_tray_slot(1);
 		} else {
 			// Draw each application icon horizontally (left to right)
 			int app_first_slot = get_app_first_slot();
@@ -1045,6 +1274,9 @@ layer_configure(void *data, struct zwlr_layer_surface_v1 *surf, uint32_t serial,
 					// Draw the SVG onto the tile buffer
 					draw_icon(app_config.apps[i]->icon, tile_data, icon_size,
 						icon_size);
+
+					// Tray icon of this app on top of its icon, if it has one
+					tray_draw_app_badge(i, tile_data, icon_size);
 
 					// Draw the label only when label_mode is ALWAYS
 					if (app_config.label_mode == LABEL_MODE_ALWAYS) {
@@ -1146,6 +1378,8 @@ layer_configure(void *data, struct zwlr_layer_surface_v1 *surf, uint32_t serial,
 					free(tile);
 				}
 			}
+			// Draw tray widget tile if it has icons
+			draw_tray_slot(0);
 		}
 
 		// Fill spacing gaps between adjacent bg-enabled tiles
@@ -1481,6 +1715,48 @@ find_output_by_name(const char *name)
 			return outputs[i].wl_out;
 	}
 	return NULL;
+}
+
+// ---------------------------------------------------------------------------
+// get_bar_origin
+//
+// Best-effort global compositor coordinates of the bar's top-left corner,
+// derived from the output's xdg-output geometry, the anchor and the margin.
+// Used to give tray items screen coordinates for Activate()/ContextMenu();
+// (0, 0) + local offset when the output geometry is unknown.
+// ---------------------------------------------------------------------------
+void
+get_bar_origin(int *x, int *y)
+{
+	int ox = 0, oy = 0, bx = 0, by = 0;
+	struct output_info *oi = output ? find_output_info(output) : NULL;
+
+	if (oi && oi->logical_w > 0 && oi->logical_h > 0) {
+		int bs = app_config.border_space;
+		ox = oi->logical_x;
+		oy = oi->logical_y;
+		switch (app_config.position) {
+		case POSITION_TOP:
+			bx = (oi->logical_w - surf_width) / 2;
+			by = bs;
+			break;
+		case POSITION_LEFT:
+			bx = bs;
+			by = (oi->logical_h - surf_height) / 2;
+			break;
+		case POSITION_RIGHT:
+			bx = oi->logical_w - surf_width - bs;
+			by = (oi->logical_h - surf_height) / 2;
+			break;
+		case POSITION_BOTTOM:
+		default:
+			bx = (oi->logical_w - surf_width) / 2;
+			by = oi->logical_h - surf_height - bs;
+			break;
+		}
+	}
+	*x = ox + bx;
+	*y = oy + by;
 }
 
 // ---------------------------------------------------------------------------
@@ -1981,6 +2257,18 @@ main(int argc, char *argv[])
 		return 1;
 	}
 
+	// Start the system tray (StatusNotifierItem watcher + host).  Icons show
+	// up asynchronously, so the bar starts without a tray slot and grows once
+	// the first icon is ready.  With show-tray=false none of this runs.
+	if (app_config.show_tray) {
+		if (tray_init(&app_config) == 0) {
+			if (verbose)
+				printf("[DBG] System tray enabled\n");
+		} else if (verbose) {
+			printf("[DBG] System tray unavailable\n");
+		}
+	}
+
 	// Create a plain Wayland surface to host our layer surface
 	surface = wl_compositor_create_surface(compositor);
 
@@ -2209,6 +2497,10 @@ main(int argc, char *argv[])
 		//     about-to-be-destroyed surface proxies.
 		calendar_popup_dispatch();
 
+		// 2c. Service the tray's D-Bus connection and apply any icon /
+		//     layout changes to the bar.
+		tray_service();
+
 		// 3. Repaint date tile if the displayed string has changed
 		if (app_config.show_date) {
 			int needs_repaint = needs_seconds ?
@@ -2263,17 +2555,35 @@ main(int argc, char *argv[])
 			timeout_ms = ms_remaining > 0 ? ms_remaining : 50;
 		}
 
-		int ret = poll(&pfd, 1, timeout_ms);
+		// 4b. Add the tray's D-Bus connection to the poll set (it has its
+		//     own fd, events mask and timeouts), and wake in time for them.
+		struct pollfd pfds[2] = {pfd, {.fd = -1}};
+		int nfds = 1;
+		int tray_fd = tray_get_fd();
+		if (tray_fd >= 0) {
+			pfds[1].fd = tray_fd;
+			pfds[1].events = (short)tray_get_poll_events();
+			nfds = 2;
+			int tray_timeout = tray_get_timeout_ms();
+			if (tray_timeout >= 0 &&
+				(timeout_ms < 0 || tray_timeout < timeout_ms))
+				timeout_ms = tray_timeout;
+		}
+
+		int ret = poll(pfds, nfds, timeout_ms);
 		if (ret < 0)
 			break;
-		if (ret > 0) {
-			// Data available — read and dispatch it
+		// Only dispatch when the Wayland fd is ready: a tray-only wakeup
+		// must not block in wl_display_dispatch().  The tray's own traffic
+		// is drained by tray_service() at the top of the next iteration.
+		if (ret > 0 && pfds[0].revents) {
 			if (wl_display_dispatch(display) < 0)
 				break;
 		}
 		// ret == 0 → timeout, loop back to repaint and recalculate
 	}
 
+	tray_free();
 	cache_free();
 	free_config(&app_config);
 	cairo_debug_reset_static_data();

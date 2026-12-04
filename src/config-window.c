@@ -217,6 +217,16 @@ struct _CfgWin {
 	GtkCheckButton *show_date_check;
 	GtkCheckButton *show_net_check;
 	GtkCheckButton *show_sysinfo_check;
+	GtkCheckButton *show_tray_check;
+	GtkSpinButton *tray_icon_size_spin;
+	GtkCheckButton *tray_show_passive_check;
+	GtkColorDialogButton *tray_bg_color_btn;
+	GtkCheckButton *tray_badge_show_check;
+	GtkDropDown *tray_badge_drop;
+	GtkWidget
+		*tray_badge_drop_lbl; /* row labels, greyed out with the controls */
+	GtkSpinButton *tray_badge_size_spin;
+	GtkWidget *tray_badge_size_lbl;
 	GtkEntry *date_date_format_entry;
 	GtkColorDialogButton *date_date_color_btn;
 	GtkSpinButton *date_date_size_spin;
@@ -448,6 +458,34 @@ make_dropdown(const char *const *items, int active)
 	return dd;
 }
 
+/* [widget-tray] section; matches write_default_config() format */
+static void
+emit_tray_section(FILE *fp, const Config *c)
+{
+	fprintf(fp, "\n[widget-tray]\n");
+	fprintf(fp, "# icon-size: tray icon size in pixels\n");
+	fprintf(fp, "icon-size=%d\n",
+		c->tray_icon_size > 0 ? c->tray_icon_size : 24);
+	fprintf(fp, "# show-passive: also show items that report themselves as\n");
+	fprintf(fp, "#   passive (applications usually hide those on purpose)\n");
+	fprintf(fp, "show-passive=%s\n", c->tray_show_passive ? "true" : "false");
+	fprintf(fp,
+		"# show-app-badge: when an app in the dock also has a tray icon,\n");
+	fprintf(fp,
+		"#   draw that icon on top of the app's icon (and not in the tray)\n");
+	fprintf(fp, "show-app-badge=%s\n", c->tray_badge_show ? "true" : "false");
+	fprintf(fp, "# app-badge: where on the app's icon.  One of: top-left,\n");
+	fprintf(fp, "#   top-right, center, bottom-left, bottom-right\n");
+	fprintf(fp, "app-badge=%s\n", tray_badge_to_string(c->tray_badge_pos));
+	fprintf(fp,
+		"# app-badge-size: badge size in pixels (0 = 40%% of icon-size)\n");
+	fprintf(fp, "app-badge-size=%d\n", c->tray_badge_size);
+	fprintf(fp, "# bg-color: tile background color (#RRGGBBAA)\n");
+	fprintf(fp, "#   #00000094 = black 42%% transparent (default)\n");
+	fprintf(fp, "#   #00000000 = fully transparent\n");
+	fprint_color(fp, "bg-color", c->tray_bg_color);
+}
+
 /* =========================================================================
  * Write config — matches write_default_config() format exactly
  * ======================================================================= */
@@ -616,10 +654,14 @@ write_config(CfgWin *w)
 	fprintf(fp, "show-volume=%s\n", c->show_volume ? "true" : "false");
 	fprintf(fp, "# show-date: show the date/time widget (last slot)\n");
 	fprintf(fp, "show-date=%s\n", c->show_date ? "true" : "false");
+	fprintf(fp,
+		"# show-tray: show the system tray (StatusNotifierItem icons)\n");
+	fprintf(fp, "show-tray=%s\n", c->show_tray ? "true" : "false");
 
-	/* Walk widget_order[5] in order, emitting each section.
+	/* Walk widget_order[WIDGET_COUNT] in order, emitting each section.
 	 * WIDGET_ID_APPS (2) triggers the [apps] block. */
-	static const char *wnames[5] = {"sysinfo", "net", "apps", "volume", "date"};
+	static const char *wnames[WIDGET_COUNT] = {
+		"sysinfo", "net", "apps", "volume", "tray", "date"};
 
 #define EMIT_WIDGET_SECTION(wid)                                                 \
 	do {                                                                         \
@@ -720,6 +762,8 @@ write_config(CfgWin *w)
 				" (empty to disable)\n");                                        \
 			fprintf(fp, "exec=%s\n", c->volume_exec ? c->volume_exec : "");      \
 		} else if ((wid) == 4) {                                                 \
+			emit_tray_section(fp, c);                                            \
+		} else if ((wid) == 5) {                                                 \
 			fprintf(fp, "\n[widget-date]\n");                                    \
 			fprintf(fp, "# Date line (upper half of the tile)\n");               \
 			fprintf(fp,                                                          \
@@ -753,7 +797,7 @@ write_config(CfgWin *w)
 		}                                                                        \
 	} while (0)
 
-	for (int _i = 0; _i < 5; _i++)
+	for (int _i = 0; _i < WIDGET_COUNT; _i++)
 		EMIT_WIDGET_SECTION(c->widget_order[_i]);
 
 #undef EMIT_WIDGET_SECTION
@@ -1104,6 +1148,25 @@ static void refresh_widgets_list(CfgWin *w);
 static void
 harvest_widget_fields(CfgWin *w)
 {
+	if (w->show_tray_check)
+		w->cfg.show_tray = gtk_check_button_get_active(w->show_tray_check);
+	if (w->tray_icon_size_spin)
+		w->cfg.tray_icon_size =
+			(int)gtk_spin_button_get_value(w->tray_icon_size_spin);
+	if (w->tray_show_passive_check)
+		w->cfg.tray_show_passive =
+			gtk_check_button_get_active(w->tray_show_passive_check);
+	if (w->tray_bg_color_btn)
+		w->cfg.tray_bg_color = read_color_btn(w->tray_bg_color_btn);
+	if (w->tray_badge_show_check)
+		w->cfg.tray_badge_show =
+			gtk_check_button_get_active(w->tray_badge_show_check);
+	if (w->tray_badge_drop)
+		w->cfg.tray_badge_pos =
+			(TrayBadgePos)gtk_drop_down_get_selected(w->tray_badge_drop);
+	if (w->tray_badge_size_spin)
+		w->cfg.tray_badge_size =
+			(int)gtk_spin_button_get_value(w->tray_badge_size_spin);
 	if (w->show_volume_check)
 		w->cfg.show_volume = gtk_check_button_get_active(w->show_volume_check);
 	if (w->volume_exec_entry) {
@@ -1198,7 +1261,7 @@ on_widget_move_down(GtkButton *btn, gpointer data)
 	(void)btn;
 	CfgWin *w = (CfgWin *)data;
 	int pos = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(btn), "widget_pos"));
-	if (pos >= 4)
+	if (pos >= WIDGET_COUNT - 1)
 		return;
 	harvest_widget_fields(w);
 	int tmp = w->cfg.widget_order[pos + 1];
@@ -1220,12 +1283,33 @@ on_widget_show_toggled(GtkCheckButton *cb, gpointer data)
 	mark_unsaved(w);
 }
 
+/* The badge position and size only matter while tray icons are shown on top
+ * of app icons, so grey those rows (control and label) out otherwise. */
+static void
+update_tray_badge_sensitivity(CfgWin *w)
+{
+	gboolean on = w->tray_badge_show_check &&
+		gtk_check_button_get_active(w->tray_badge_show_check);
+	GtkWidget *rows[] = {GTK_WIDGET(w->tray_badge_drop), w->tray_badge_drop_lbl,
+		GTK_WIDGET(w->tray_badge_size_spin), w->tray_badge_size_lbl};
+	for (size_t i = 0; i < G_N_ELEMENTS(rows); i++)
+		if (rows[i])
+			gtk_widget_set_sensitive(rows[i], on);
+}
+
+static void
+on_tray_badge_show_toggled(GtkCheckButton *cb, gpointer data)
+{
+	(void)cb;
+	update_tray_badge_sensitivity((CfgWin *)data);
+}
+
 /* Build one reorderable widget row for position pos in widget_order. */
 static GtkWidget *
 make_widget_row(CfgWin *w, int pos)
 {
 	int wid = w->cfg.widget_order[pos];
-	int total = 5;
+	int total = WIDGET_COUNT;
 
 	/* Outer frame */
 	GtkWidget *frame = gtk_frame_new(NULL);
@@ -1269,6 +1353,10 @@ make_widget_row(CfgWin *w, int pos)
 		show_val = w->cfg.show_volume;
 		break;
 	case 4:
+		label_text = "System tray (StatusNotifierItem icons)";
+		show_val = w->cfg.show_tray;
+		break;
+	case 5:
 		label_text = "Date/time widget";
 		show_val = w->cfg.show_date;
 		break;
@@ -1440,6 +1528,80 @@ make_widget_row(CfgWin *w, int pos)
 			connect_mark_unsaved(GTK_WIDGET(w->net_bg_color_btn), w));
 		break;
 	}
+	case 4: { /* Tray */
+		w->show_tray_check = cb;
+
+		w->tray_icon_size_spin = make_spin(8, 128,
+			w->cfg.tray_icon_size > 0 ? w->cfg.tray_icon_size : 24);
+		grid_row(GTK_GRID(sg), r++,
+			"Icon size (px):", GTK_WIDGET(w->tray_icon_size_spin));
+		store_signal_pair(frame, G_OBJECT(w->tray_icon_size_spin),
+			connect_mark_unsaved(GTK_WIDGET(w->tray_icon_size_spin), w));
+
+		w->tray_show_passive_check = GTK_CHECK_BUTTON(
+			gtk_check_button_new_with_label("Show passive items"));
+		gtk_check_button_set_active(w->tray_show_passive_check,
+			w->cfg.tray_show_passive);
+		grid_row(GTK_GRID(sg), r++,
+			"Passive items:", GTK_WIDGET(w->tray_show_passive_check));
+		store_signal_pair(frame, G_OBJECT(w->tray_show_passive_check),
+			connect_mark_unsaved(GTK_WIDGET(w->tray_show_passive_check), w));
+
+		/* Master switch for the next two rows. */
+		w->tray_badge_show_check =
+			GTK_CHECK_BUTTON(gtk_check_button_new_with_label(
+				"Show tray icons on top of app icons"));
+		gtk_check_button_set_active(w->tray_badge_show_check,
+			w->cfg.tray_badge_show);
+		grid_row(GTK_GRID(sg), r++,
+			"App icons:", GTK_WIDGET(w->tray_badge_show_check));
+		store_signal_pair(frame, G_OBJECT(w->tray_badge_show_check),
+			connect_mark_unsaved(GTK_WIDGET(w->tray_badge_show_check), w));
+		/* Registered through store_signal_pair too, so that a row rebuild
+		 * disconnects it before the widgets are destroyed. */
+		store_signal_pair(frame, G_OBJECT(w->tray_badge_show_check),
+			g_signal_connect(w->tray_badge_show_check, "toggled",
+				G_CALLBACK(on_tray_badge_show_toggled), w));
+
+		{
+			/* Order must match the TrayBadgePos enum in config.h. */
+			static const char *const badge[] = {"top-left", "top-right",
+				"center", "bottom-left", "bottom-right", NULL};
+			w->tray_badge_drop =
+				make_dropdown(badge, (int)w->cfg.tray_badge_pos);
+			int row = r++;
+			grid_row(GTK_GRID(sg), row,
+				"Icon on app (if in tray):", GTK_WIDGET(w->tray_badge_drop));
+			w->tray_badge_drop_lbl =
+				gtk_grid_get_child_at(GTK_GRID(sg), 0, row);
+			store_signal_pair(frame, G_OBJECT(w->tray_badge_drop),
+				connect_mark_unsaved(GTK_WIDGET(w->tray_badge_drop), w));
+		}
+
+		w->tray_badge_size_spin = make_spin(0, 128, w->cfg.tray_badge_size);
+		{
+			int row = r++;
+			grid_row(GTK_GRID(sg), row, "Badge size (px, 0 = auto):",
+				GTK_WIDGET(w->tray_badge_size_spin));
+			w->tray_badge_size_lbl =
+				gtk_grid_get_child_at(GTK_GRID(sg), 0, row);
+		}
+		store_signal_pair(frame, G_OBJECT(w->tray_badge_size_spin),
+			connect_mark_unsaved(GTK_WIDGET(w->tray_badge_size_spin), w));
+
+		/* Start greyed out when the switch is off. */
+		update_tray_badge_sensitivity(w);
+
+		/* The stored value is used as-is so a fully transparent background
+		 * (0) survives a save. */
+		w->tray_bg_color_btn =
+			make_color_btn(w->color_dialog, w->cfg.tray_bg_color);
+		grid_row(GTK_GRID(sg), r++,
+			"Tile background:", GTK_WIDGET(w->tray_bg_color_btn));
+		store_signal_pair(frame, G_OBJECT(w->tray_bg_color_btn),
+			connect_mark_unsaved(GTK_WIDGET(w->tray_bg_color_btn), w));
+		break;
+	}
 	case 2: /* Apps — no sub-settings; checkbox is non-interactive */
 		gtk_widget_set_sensitive(GTK_WIDGET(cb), FALSE);
 		break;
@@ -1458,7 +1620,7 @@ make_widget_row(CfgWin *w, int pos)
 			connect_mark_unsaved(GTK_WIDGET(w->volume_exec_entry), w));
 		break;
 	}
-	case 4: { /* Date */
+	case 5: { /* Date */
 		w->show_date_check = cb;
 
 		w->date_date_format_entry = GTK_ENTRY(gtk_entry_new());
@@ -1527,26 +1689,26 @@ refresh_widgets_list(CfgWin *w)
 		gtk_widget_get_first_child(GTK_WIDGET(w->widgets_box)) == NULL;
 
 	if (is_empty) {
-		/* Initial population — build the 5 rows in widget_order sequence */
-		for (int i = 0; i < 5; i++)
+		/* Initial population — build every row in widget_order sequence */
+		for (int i = 0; i < WIDGET_COUNT; i++)
 			gtk_box_append(w->widgets_box, make_widget_row(w, i));
 		return;
 	}
 
 	/* Collect the existing row frames into an array indexed by widget ID */
-	GtkWidget *rows[5] = {NULL, NULL, NULL, NULL, NULL};
+	GtkWidget *rows[WIDGET_COUNT] = {NULL};
 	GtkWidget *child = gtk_widget_get_first_child(GTK_WIDGET(w->widgets_box));
 	while (child) {
 		int wid =
 			GPOINTER_TO_INT(g_object_get_data(G_OBJECT(child), "widget_id")) -
 			1;
-		if (wid >= 0 && wid < 5)
+		if (wid >= 0 && wid < WIDGET_COUNT)
 			rows[wid] = child;
 		child = gtk_widget_get_next_sibling(child);
 	}
 
 	/* Re-insert in widget_order sequence (last-to-first prepend) */
-	for (int i = 4; i >= 0; i--) {
+	for (int i = WIDGET_COUNT - 1; i >= 0; i--) {
 		int wid = w->cfg.widget_order[i];
 		GtkWidget *row = rows[wid];
 		if (!row)
@@ -1570,7 +1732,7 @@ refresh_widgets_list(CfgWin *w)
 			g_object_set_data(G_OBJECT(up), "widget_pos", GINT_TO_POINTER(pos));
 		}
 		if (dn) {
-			gtk_widget_set_sensitive(dn, pos < 4);
+			gtk_widget_set_sensitive(dn, pos < WIDGET_COUNT - 1);
 			g_object_set_data(G_OBJECT(dn), "widget_pos", GINT_TO_POINTER(pos));
 		}
 		child = gtk_widget_get_next_sibling(child);

@@ -18,6 +18,29 @@ add_project_arguments(
 # GTK4 for the --config graphical configuration window (optional)
 gtk4_dep = dependency('gtk4', required: false)
 
+# sd-bus for the system tray (StatusNotifierItem watcher/host).  Any of the
+# three implementations works; without one the tray is compiled out and
+# show-tray in the config has no effect.
+sdbus_dep = dependency('libsystemd', required: false)
+if sdbus_dep.found()
+  add_project_arguments('-DHAVE_LIBSYSTEMD=1', language: 'c')
+else
+  sdbus_dep = dependency('libelogind', required: false)
+  if sdbus_dep.found()
+    add_project_arguments('-DHAVE_LIBELOGIND=1', language: 'c')
+  else
+    sdbus_dep = dependency('basu', required: false)
+    if sdbus_dep.found()
+      add_project_arguments('-DHAVE_BASU=1', language: 'c')
+    endif
+  endif
+endif
+if sdbus_dep.found()
+  message('sd-bus found — system tray enabled')
+else
+  message('sd-bus not found (libsystemd/libelogind/basu) — system tray disabled')
+endif
+
 # GTK4 is lazily loaded (to save ~80MB in "normal" mode, not using --config)
 add_project_arguments(
   '-DLABAR_LIB_DIR="' + (get_option('prefix') / get_option('libdir') / 'labar') + '"',
@@ -64,6 +87,7 @@ sources = [
   'src/calendar-popup.c',
   'src/widget-net.c',
   'src/widget-sysinfo.c',
+  'src/tray.c',
 ]
 
 deps = [
@@ -73,6 +97,10 @@ deps = [
   dependency('librsvg-2.0'),
   dependency('alsa'),
 ]
+
+if sdbus_dep.found()
+  deps += sdbus_dep
+endif
 
 if gtk4_dep.found()
   shared_library(

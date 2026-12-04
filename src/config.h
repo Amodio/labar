@@ -57,6 +57,20 @@ typedef enum {
 	LAYER_OVERLAY,	  // On top of everything (for notifications, overlays)
 } Layer;
 
+// Where the tray icon of an application is drawn on top of that
+// application's icon in the dock (see [widget-tray] app-badge).  Whether it is
+// drawn at all is a separate switch: Config.tray_badge_show.
+typedef enum {
+	TRAY_BADGE_TOP_LEFT,  // order matters: the config window's dropdown
+	TRAY_BADGE_TOP_RIGHT, // uses these values as list indices
+	TRAY_BADGE_CENTER,
+	TRAY_BADGE_BOTTOM_LEFT,
+	TRAY_BADGE_BOTTOM_RIGHT,
+} TrayBadgePos;
+
+// Number of reorderable bar slots: sysinfo, net, apps, volume, tray, date.
+#define WIDGET_COUNT 6
+
 // Configuration structure holding loaded applications
 typedef struct {
 	DesktopEntry **apps;
@@ -188,14 +202,53 @@ typedef struct {
 						 // never changes.
 
 	// ---------------------------------------------------------------------------
+	// System tray widget (StatusNotifierItem host)
+	//
+	// When show_tray is non-zero labar connects to the session D-Bus, acts as
+	// the StatusNotifierWatcher/Host and shows the icons of running
+	// applications in one extra slot.  The slot only occupies space while at
+	// least one icon is visible.  With show_tray == 0 nothing is started — no
+	// D-Bus connection, no bus names claimed.
+	//
+	// Config keys:
+	//   [global]       show-tray      true / false            (default: true)
+	//   [widget-tray]  icon-size      icon edge in px         (default: 24)
+	//                  show-passive   true / false            (default: false)
+	//                                 also show items that report
+	//                                 Status=Passive
+	//                  bg-color       #RRGGBB[AA] tile bg     (default: dark)
+	//                  show-app-badge true / false            (default: true)
+	//                                 When an app in the dock also has a
+	//                                 tray icon, draw that icon on top of the
+	//                                 app's icon (and not in the tray)
+	//                  app-badge      top-left | top-right | center |
+	//                                 bottom-left | bottom-right
+	//                                 (default: bottom-right).  "off" is still
+	//                                 read, as show-app-badge=false
+	//                  app-badge-size badge edge in px        (default: 0 =
+	//                                 40% of icon-size)
+	//
+	// Mouse bindings per icon: left = Activate, middle = SecondaryActivate,
+	// right = ContextMenu, scroll = Scroll.
+	// ---------------------------------------------------------------------------
+	int show_tray;				 // 1 = enable the tray, 0 = disabled
+	int tray_icon_size;			 // icon edge in logical px (0 = default 24)
+	int tray_show_passive;		 // 1 = also show Status=Passive items
+	unsigned int tray_bg_color;	 // ARGB tile background (0 = transparent)
+	int tray_badge_show;		 // 1 = overlay tray icons on app icons
+	TrayBadgePos tray_badge_pos; // where to overlay a matching tray icon
+	int tray_badge_size;		 // badge edge in px (0 = 40% of icon_size)
+
+	// ---------------------------------------------------------------------------
 	// Widget ordering
 	//
-	// widget_order[0..4] stores the five slot IDs in their on-bar order.
-	// IDs: 0 = sysinfo, 1 = net, 2 = apps, 3 = volume, 4 = date.
-	// The order is derived from the sequence of [widget-*] / [apps] sections
-	// in the config file.  Default order: sysinfo, net, apps, volume, date.
+	// widget_order[0..WIDGET_COUNT-1] stores the slot IDs in their on-bar
+	// order.  IDs: 0 = sysinfo, 1 = net, 2 = apps, 3 = volume, 4 = tray,
+	// 5 = date.  The order is derived from the sequence of [widget-*] / [apps]
+	// sections in the config file.  Default order: sysinfo, net, apps, volume,
+	// tray, date.
 	// ---------------------------------------------------------------------------
-	int widget_order[5]; // bar order of widgets + apps block
+	int widget_order[WIDGET_COUNT]; // bar order of widgets + apps block
 } Config;
 
 // Find the best available icon file for a logical icon name (e.g. "firefox").
@@ -223,6 +276,14 @@ void free_applications(DesktopEntry **entries, int count);
 
 // Free a Config struct
 void free_config(Config *cfg);
+
+// Convert the app-badge position to/from its config-file spelling
+// ("top-left", "top-right", "center", "bottom-left", "bottom-right").
+// from_string() is forgiving ("Top Left", "top_left" ...) and returns the
+// default (bottom-right) for anything it does not recognise.  (The legacy value
+// "off" is not a position: the config parser reads it as show-app-badge=false.)
+TrayBadgePos tray_badge_from_string(const char *s);
+const char *tray_badge_to_string(TrayBadgePos pos);
 
 // Check if the ~/.config/labar.cfg file exists
 //

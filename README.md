@@ -1,7 +1,7 @@
 # labar
 
 Wayland bar — app launcher, network speed, CPU/RAM usage, volume,
-and date/time widgets
+date/time widgets and system tray
 ([unrelated](https://www.youtube.com/watch?v=le-wL4Sm5Xg),
 [ditto](https://www.youtube.com/watch?v=C-fXYJj316Q)).
 
@@ -25,6 +25,13 @@ dock to my knowledge, but it is discontinued (since 2021) and lacks features.
 - Volume widget — ALSA PCM/Master, mute toggle, scroll to adjust
 - Date/time widget — localization, click to open a calendar popup
 - Calendar popup — localization, rendered inline via Cairo
+- System tray — StatusNotifierItem (SNI) host and watcher over D-Bus, with
+  click, middle-click, right-click and scroll forwarded to the application;
+  can be switched off with `show-tray=false`
+- App badges — the tray icon of an app that is also in your dock is drawn on
+  top of its launcher icon (top-left, top-right, center, bottom-left or
+  bottom-right) instead of being repeated in the tray; optional
+  (`show-app-badge=false`)
 - HiDPI — integer scaling via `wl_output.scale`, fractional via
   `wp_fractional_scale_v1`
 - Output selection — pin the bar to a specific monitor by name
@@ -69,6 +76,7 @@ https://wayland.app/protocols/wlr-layer-shell-unstable-v1#compositor-support)**.
 | `cairo` | Tile rendering |
 | `librsvg-2.0` | SVG icon loading |
 | `alsa-lib` | Volume widget |
+| `libsystemd` *(optional)* | System tray (sd-bus; or `libelogind`, `basu`) |
 | `gtk4` *(optional)* | Graphical config editor (`--config`) |
 
 On Debian:
@@ -76,6 +84,7 @@ On Debian:
 sudo apt install meson pkgconf libwayland-dev wayland-protocols \
 libcairo2-dev librsvg2-dev libasound2-dev scdoc clang
 sudo apt install libgtk-4-dev # if you want the --config option
+sudo apt install libsystemd-dev # if you want the system tray
 ```
 
 On Alpine Linux:
@@ -83,6 +92,7 @@ On Alpine Linux:
 sudo apk add meson pkgconf wayland-dev wayland-protocols cairo-dev \
 librsvg-dev alsa-lib-dev scdoc clang-dev compiler-rt
 sudo apk add gtk4.0-dev # if you want the --config option
+sudo apk add elogind-dev # if you want the system tray
 ```
 
 ## Installation

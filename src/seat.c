@@ -7,6 +7,7 @@
 #include "calendar-popup.h"
 #include "config.h"
 #include "exec.h"
+#include "tray.h"
 #include "widget-date.h"
 #include "widget-net.h"
 #include "widget-sysinfo.h"
@@ -197,9 +198,10 @@ pointer_leave(void *data, struct wl_pointer *wl_pointer, uint32_t serial,
 			} else if (SLOT_TO_APP(idx) >= 0 &&
 				SLOT_TO_APP(idx) < app_config.count &&
 				app_config.apps[SLOT_TO_APP(idx)]->icon) {
-				// Redraw app icon without label
+				// Redraw app icon without label (keeping its tray badge)
 				draw_icon(app_config.apps[SLOT_TO_APP(idx)]->icon, tile,
 					icon_size, icon_size);
+				tray_draw_app_badge(SLOT_TO_APP(idx), tile, icon_size);
 			} else {
 				free(tile);
 				goto done_leave;
@@ -386,6 +388,7 @@ pointer_motion(void *data, struct wl_pointer *wl_pointer, uint32_t time,
 					}
 					draw_icon(app_config.apps[app_idx]->icon, tile, icon_size,
 						icon_size);
+					tray_draw_app_badge(app_idx, tile, icon_size);
 					if (idx == icon_index) {
 						int baseline =
 							icon_size - app_config.label_offset * buffer_scale;
@@ -571,8 +574,25 @@ pointer_button(void *data, struct wl_pointer *wl_pointer, uint32_t serial,
 				button_name, state_name, app_idx,
 				app_config.apps[app_idx]->name);
 		}
-		if (button == BTN_LEFT && state == WL_POINTER_BUTTON_STATE_PRESSED) {
-			launch_app(app_config.apps[app_idx]);
+		if (state == WL_POINTER_BUTTON_STATE_PRESSED &&
+			(button == BTN_LEFT || button == BTN_RIGHT ||
+				button == BTN_MIDDLE)) {
+			// This app's tray icon is drawn as a badge on its icon (and is
+			// not repeated in the tray), so a click on the badge is a click
+			// on that tray item: left = Activate, middle = SecondaryActivate,
+			// right = ContextMenu.  A left click anywhere else on the icon
+			// launches the app; the other buttons do nothing there.
+			double along = coord - get_offset_for_icon(icon_index);
+			double cross = is_vertical ? current_pointer_x : current_pointer_y;
+			if (tray_badge_at(app_idx, is_vertical ? cross : along,
+					is_vertical ? along : cross)) {
+				int ox = 0, oy = 0;
+				get_bar_origin(&ox, &oy);
+				tray_badge_click(app_idx, button, ox + (int)current_pointer_x,
+					oy + (int)current_pointer_y);
+			} else if (button == BTN_LEFT) {
+				launch_app(app_config.apps[app_idx]);
+			}
 		}
 	} else if (app_config.show_volume && icon_index == volume_slot) {
 		if (verbose) {
@@ -599,6 +619,24 @@ pointer_button(void *data, struct wl_pointer *wl_pointer, uint32_t serial,
 				launch_command(app_config.sysinfo_exec);
 			else if (verbose)
 				printf("[SYS] Left click ignored (exec not configured)\n");
+		}
+	} else if (icon_index >= 0 && icon_index == get_tray_slot_index()) {
+		// Tray slot: work out which icon inside it was hit, then forward the
+		// press to the application (Activate / SecondaryActivate /
+		// ContextMenu).
+		double along = coord - get_offset_for_icon(icon_index);
+		double cross = is_vertical ? current_pointer_x : current_pointer_y;
+		int ti = tray_item_at(along, cross);
+		if (verbose) {
+			const char *title = ti >= 0 ? tray_item_title(ti) : NULL;
+			printf("[DBG] Mouse button %s (%s) on tray item #%d '%s'\n",
+				button_name, state_name, ti, title ? title : "");
+		}
+		if (ti >= 0 && state == WL_POINTER_BUTTON_STATE_PRESSED) {
+			int ox = 0, oy = 0;
+			get_bar_origin(&ox, &oy);
+			tray_item_click(ti, button, ox + (int)current_pointer_x,
+				oy + (int)current_pointer_y);
 		}
 	} else if (date_slot >= 0 && icon_index == date_slot) {
 		if (verbose) {
@@ -652,6 +690,16 @@ pointer_axis(void *data, struct wl_pointer *wl_pointer, uint32_t time,
 				direction, app_idx, app_config.apps[app_idx]->name,
 				scroll_value);
 		}
+		// Scrolling over the app's tray badge scrolls the tray item
+		// (same 120-per-notch convention as the tray slot below).
+		double along = coord - get_offset_for_icon(icon_index);
+		double cross = is_vertical ? current_pointer_x : current_pointer_y;
+		int delta = (int)(-scroll_value * 12.0);
+		if (delta != 0 &&
+			tray_badge_at(app_idx, is_vertical ? cross : along,
+				is_vertical ? along : cross))
+			tray_badge_scroll(app_idx, delta,
+				axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL);
 	} else if (app_config.show_volume && icon_index == volume_slot) {
 		if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL) {
 			if (verbose)
@@ -660,6 +708,20 @@ pointer_axis(void *data, struct wl_pointer *wl_pointer, uint32_t time,
 			volume_handle_scroll(scroll_value < 0);
 			volume_repaint_tile(surface);
 		}
+	} else if (icon_index >= 0 && icon_index == get_tray_slot_index()) {
+		double along = coord - get_offset_for_icon(icon_index);
+		double cross = is_vertical ? current_pointer_x : current_pointer_y;
+		int ti = tray_item_at(along, cross);
+		// A wheel notch arrives as +-10.0 (positive = down); SNI expects
+		// 120 per notch with positive = up.  Handled here only, not in
+		// axis_discrete, so one notch is one Scroll() call.
+		int delta = (int)(-scroll_value * 12.0);
+		if (verbose)
+			printf("[DBG] Scroll %s on tray item #%d (delta=%d)\n", direction,
+				ti, delta);
+		if (ti >= 0 && delta != 0)
+			tray_item_scroll(ti, delta,
+				axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL);
 	} else if (net_slot >= 0 && icon_index == net_slot) {
 		if (verbose)
 			printf("[DBG] Scroll %s on net widget (no action)\n", direction);

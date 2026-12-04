@@ -3,7 +3,8 @@ labar(1)
 # NAME
 
 labar - A Wayland layer-shell application bar with icons, a volume widget,
-a network speed widget, a CPU/RAM usage widget, and a date/time widget
+a network speed widget, a CPU/RAM usage widget, a date/time widget and a
+system tray
 
 # SYNOPSIS
 
@@ -11,15 +12,18 @@ a network speed widget, a CPU/RAM usage widget, and a date/time widget
 
 # DESCRIPTION
 
-*labar* is a minimal Wayland layer-shell bar that displays application icons
-and optional widgets (volume, network speed, CPU/RAM usage, date/time). It
-renders on any edge of the screen (top, bottom, left, or right) using the
-*zwlr-layer-shell-v1* protocol.
-Icons are rendered from SVG or PNG files; the bar reacts to mouse clicks,
-right-clicks, and scroll events. HiDPI displays are supported via
-*wl_output.scale* (integer) and *wp_fractional_scale_v1* (fractional).
-Output names and logical geometry are obtained via
+*labar* is a minimal Wayland layer-shell bar that displays application icons and
+optional widgets (volume, network speed, CPU/RAM usage, date/time, system tray).
+It renders on any edge of the screen (top, bottom, left, or right) using the
+*zwlr-layer-shell-v1* protocol. Icons are rendered from SVG or PNG files; the
+bar reacts to mouse clicks, right-clicks, and scroll events. HiDPI displays are
+supported via *wl_output.scale* (integer) and *wp_fractional_scale_v1*
+(fractional). Output names and logical geometry are obtained via
 *zxdg_output_manager_v1* when available.
+
+The system tray implements the _StatusNotifierItem_ specification over the
+D-Bus session bus, so applications that expose a tray icon (chat clients,
+network and Bluetooth applets, ...) show up in the bar. See *SYSTEM TRAY*.
 
 The configuration file is located at *~/.config/labar.cfg*. If it does not
 exist, *labar* generates a default one on first run.
@@ -36,16 +40,17 @@ exist, *labar* generates a default one on first run.
 		Level 1 — general lifecycle messages: configuration loaded,
 		bar dimensions, output scale detected, output names and
 		descriptions from *zxdg_output_v1*, HiDPI scale events,
-		volume changes, network interface selected, and
-		minute/second boundary repaints.
+		volume changes, network interface selected, system tray events
+		(watcher or host role, items registered and removed, app badges,
+		bar resizes), and minute/second boundary repaints.
 
 	*-vv*
 		Level 2 — Wayland protocol details: globals bound
 		(wl_seat, wl_output, wp_fractional_scale_manager_v1,
 		wp_viewporter, zxdg_output_manager_v1), output logical
 		geometry, surface enter/leave events, config key parsing,
-		icon cache hits, pointer enter/leave/click/scroll events
-		per slot.
+		icon cache hits, tray item signals, pointer
+		enter/leave/click/scroll events per slot.
 
 	*-vvv*
 		Level 3 — file I/O: every SVG and PNG open attempt (success
@@ -59,11 +64,13 @@ exist, *labar* generates a default one on first run.
 		output is very noisy.
 
 *-c, --config*
-	Open the graphical configuration editor (requires GTK4). The editor
-	lets you inspect and modify all settings interactively and save them
-	back to *~/.config/labar.cfg* without editing the file by hand.
-	Widgets and the app-icon block can be reordered using the
-	*▲ Up* / *▼ Down* buttons.
+	Open the graphical configuration editor (requires GTK4). The editor lets
+	you inspect and modify all settings interactively and save them back to
+	*~/.config/labar.cfg* without editing the file by hand. Widgets and the
+	app-icon block can be reordered using the *▲ Up* / *▼ Down* buttons. The
+	*System tray* row exposes the icon size, the passive-items switch, the
+	app-badge switch (its position and size are greyed out while the switch
+	is off), and the tile background.
 
 	Each app entry's icon field includes a *▾* button that lists all
 	matching icon files found across the XDG icon theme directories, and
@@ -84,9 +91,10 @@ exist, *labar* generates a default one on first run.
 
 *~/.config/labar.cfg* uses an INI-style format with a *[global]* section,
 optional widget sections (*[widget-sysinfo]*, *[widget-net]*, *[widget-volume]*,
-*[widget-date]*), and an *[apps]* section. The bar order is determined by the
-sequence of sections in the file; the default is: CPU/RAM widget → net widget →
-app icons → volume widget → date/time widget.
+*[widget-tray]*, *[widget-date]*), and an *[apps]* section. The bar order is
+determined by the sequence of sections in the file; the default is: CPU/RAM
+widget → net widget → app icons → volume widget → system tray → date/time
+widget.
 
 ## [global] keys
 
@@ -160,6 +168,15 @@ app icons → volume widget → date/time widget.
 	Cairo; no icon file is required. Settings live in the
 	*[widget-date]* section. Default: *true*.
 
+*show-tray=*_true_|_false_
+	Show the system tray slot (StatusNotifierItem icons, see *SYSTEM TRAY*).
+	The slot only takes room on the bar while at least one icon is shown.
+	Settings live in the *[widget-tray]* section. With *false*, *labar* does
+	not connect to the D-Bus session bus at all and claims no bus name. The
+	tray is only available when *labar* was built with sd-bus support
+	(libsystemd, libelogind or basu); otherwise this key has no effect.
+	Default: *true*.
+
 ## [widget-sysinfo] keys
 
 *cpu-color=*_#RRGGBB_|_#RRGGBBAA_
@@ -227,6 +244,43 @@ app icons → volume widget → date/time widget.
 	with *execvp*(3); leave empty to disable right-click handling.
 	Default: *foot -e alsamixer*.
 
+## [widget-tray] keys
+
+*icon-size=*_N_
+	Edge of each tray icon in logical pixels. Icons sit in cells of _N_ + 6
+	pixels. On a thick bar several rows fit across it (a 64 px bar with the
+	default 24 px icons shows two rows) and the slot grows column by column.
+	The value is reduced if it does not fit in the bar thickness, and never
+	goes below 8. Default: *24*.
+
+*show-passive=*_true_|_false_
+	Also show items that report *Status=Passive*. Applications use that
+	status to ask not to be displayed, so they are hidden by default.
+	Default: *false*.
+
+*show-app-badge=*_true_|_false_
+	When an application of the *[apps]* block also has an icon in the tray,
+	draw that tray icon on top of the application's icon and do not repeat
+	it in the tray slot. See *App badges*. With *false* nothing is overlaid
+	and every item stays in the tray slot. Default: *true*.
+
+*app-badge=*_top-left_|_top-right_|_center_|_bottom-left_|_bottom-right_
+	Where on the application's icon the badge is drawn; only used while
+	*show-app-badge* is *true*. Spellings such as *Top Left* and *top_left*
+	are accepted. Older configuration files may contain *app-badge=off*: it
+	is still read, as *show-app-badge=false*. Default: *bottom-right*.
+
+*app-badge-size=*_N_
+	Edge of the badge in logical pixels. *0* means 40% of *icon-size* (the
+	*[global]* key). Only used while *show-app-badge* is *true*.
+	Default: *0*.
+
+*bg-color=*_#RRGGBBAA_
+	Background fill color for the tray tile. Supports alpha; *#00000000* is
+	fully transparent. The generated configuration uses *#00000094* (black,
+	42% transparent); the built-in value when the key is absent is
+	*#00000033*.
+
 ## [widget-date] keys
 
 *format=*_FORMAT_
@@ -265,7 +319,10 @@ appear after *[apps]* are placed to the right. Any widget whose section is
 absent is appended in the default relative order.
 
 Default order: *[widget-sysinfo]* → *[widget-net]* → *[apps]* →
-*[widget-volume]* → *[widget-date]*.
+*[widget-volume]* → *[widget-tray]* → *[widget-date]*.
+
+A configuration file written before the tray existed has no *[widget-tray]*
+section; the tray is then placed immediately before the date/time widget.
 
 ## Background pill
 
@@ -273,7 +330,7 @@ When two or more adjacent tiles all have a non-transparent *bg-color*,
 *labar* merges their backgrounds into a single rounded pill: inner shared
 edges are drawn as straight lines and the spacing gap between tiles is filled
 with the same colour. Only the outer edges of the group receive rounded
-corners.
+corners. The system tray tile takes part in this like the other widgets.
 
 ## [apps] keys
 
@@ -316,6 +373,7 @@ show-sysinfo=true
 show-net=true
 show-volume=true
 show-date=true
+show-tray=true
 
 [widget-sysinfo]
 cpu-color=#FFEB3B
@@ -343,6 +401,14 @@ exec=foot
 
 [widget-volume]
 exec=foot -e alsamixer
+
+[widget-tray]
+icon-size=24
+show-passive=false
+show-app-badge=true
+app-badge=bottom-right
+app-badge-size=0
+bg-color=#00000094
 
 [widget-date]
 format=%a %d %B
@@ -395,12 +461,91 @@ fractional scaling) is set accordingly. The icon cache is invalidated
 and the bar is redrawn whenever the scale changes, including when the bar
 moves to a different monitor via *wl_surface.enter*.
 
+# SYSTEM TRAY
+
+When *show-tray=true* (the default), *labar* connects to the D-Bus session bus
+(*DBUS_SESSION_BUS_ADDRESS*, or *$XDG_RUNTIME_DIR/bus* when it is unset) and
+implements both sides of the _StatusNotifierItem_ specification, using the
+*org.kde.StatusNotifierWatcher* and *org.kde.StatusNotifierItem* interface
+names that KDE and nearly all applications use:
+
+- _Watcher_: *labar* claims the well-known name *org.kde.StatusNotifierWatcher*
+  so that applications have somewhere to register their icons. If another
+  process already owns that name (KDE Plasma, another bar, ...), *labar* acts
+  as a plain host and registers with that watcher instead; it takes the
+  watcher role over if that process exits.
+- _Host_: *labar* tracks every registered item, reads its properties (*Id*,
+  *Title*, *Status*, *IconName*, *IconPixmap*, *IconThemePath*,
+  *AttentionIconName*, *AttentionIconPixmap*, *ItemIsMenu*) and refreshes
+  them whenever the item emits *NewIcon*, *NewAttentionIcon*, *NewStatus*,
+  *NewTitle*, ...
+
+If the session bus cannot be reached, or *labar* was built without sd-bus
+support, the tray is disabled with a message on standard error and the rest
+of the bar works normally.
+
+## Layout
+
+The tray is one slot that can be moved like the other widgets (see
+*Widget ordering*). Icons fill its cells column by column, using as many rows
+as fit across the bar, and the slot is absent while there is nothing to show;
+the bar is resized as icons come and go. Items whose *Status* is *Passive* are
+hidden unless *show-passive=true*; an item in the *NeedsAttention* state uses
+its attention icon.
+
+The icon is taken from the item's *IconName* (searched in its *IconThemePath*
+first, then in the XDG icon directories, see *ICON DISCOVERY*) or, failing
+that, from its *IconPixmap*. An icon that cannot be found is replaced by a
+grey disc.
+
+## App badges
+
+Unless *show-app-badge=false*, if an application of the *[apps]* block also has
+a tray icon, that icon is drawn on top of the application's own icon, at the
+position set by *app-badge=*, so that its state (unread messages, attention,
+...) is visible on the launcher. An item shown this way is *not* repeated in the
+tray slot, and the slot disappears when every item is a badge. Applications
+without a matching tray item are drawn as usual. An application without an
+*icon=* never shows a badge, so it does not take an item out of the tray, and
+with *show-app-badge=false* nothing is taken out of it.
+
+An item is attributed to an application only when the match is obvious.
+Names derived from the application (its *name=*, the program in its *exec=*
+including the argument of *flatpak run* and *snap run*, and the file name of
+its *icon=*) are compared, ignoring case and punctuation, with the item's
+*Id*, *IconName* and *Title*. The names must be equal, or one must start or end
+with the other and be at least 5 characters long: *discord* matches
+*discord1*, *telegram-desktop* matches *TelegramDesktop*, *telegram* matches
+*telegram-panel*. Generic words such as *desktop* or *client* are ignored.
+When several items match, the closest match wins, then the one that
+registered first.
+
+An application whose tray name looks nothing like its own (for instance a
+browser registering as *chrome_status_icon_1*) is not matched, and its item
+stays in the tray slot.
+
+## Limitations
+
+- Right-click calls the item's *ContextMenu* method. It only displays a menu
+  for applications that draw their own; applications that export their menu
+  only through the *com.canonical.dbusmenu* interface show nothing, because
+  *labar* does not render such menus.
+- Tooltips are not shown.
+- *labar* does not pass an XDG activation token, so a compositor with strict
+  focus-stealing prevention may refuse to raise the window of an application
+  activated by a click on its icon.
+
 # MOUSE BINDINGS
 
 *Application icons*
 	Left-click launches the configured *exec* command.
-	Right-click has no default binding.
-	Scroll has no default binding.
+	Right-click, middle-click and scroll have no binding.
+	The tray badge of an application (see *App badges*) is the exception: it
+	behaves like the icon in the tray slot, and a click on it does not
+	launch the application. Left-click calls *Activate* on the tray item
+	(*ContextMenu* for items flagged *ItemIsMenu*), middle-click calls
+	*SecondaryActivate*, right-click calls *ContextMenu* and scroll calls
+	*Scroll*.
 
 *Volume slot* (when *show-volume=true*)
 	Left-click toggles ALSA PCM mute.
@@ -417,6 +562,13 @@ moves to a different monitor via *wl_surface.enter*.
 *Network speed slot* (when *show-net=true*)
 	Display-only; no mouse bindings.
 
+*System tray slot* (when *show-tray=true* and at least one icon is shown)
+	Left-click calls *Activate* on the item under the pointer (*ContextMenu*
+	for items flagged *ItemIsMenu*). Middle-click calls *SecondaryActivate*.
+	Right-click calls *ContextMenu*. Scroll calls *Scroll* (vertical or
+	horizontal, 120 units per wheel notch). The pointer position in
+	compositor coordinates is passed along.
+
 *Date/time slot* (when *show-date=true*)
 	Left-click opens a built-in yearly calendar popup rendered
 	directly on the bar. Clicking the popup closes it.
@@ -431,6 +583,10 @@ moves to a different monitor via *wl_surface.enter*.
 	Colon-separated list of data directories searched for icon themes
 	(*icons/* subdirectory of each entry). Falls back to */usr/share*
 	when unset or empty, matching the XDG Base Directory specification.
+
+*DBUS_SESSION_BUS_ADDRESS*, *XDG_RUNTIME_DIR*
+	Used to reach the D-Bus session bus for the system tray; when the first
+	is unset the bus is looked up at *$XDG_RUNTIME_DIR/bus*.
 
 *LANG*, *LC_TIME*
 	Used by *strftime*(3) to localise day and month names in the date
@@ -482,6 +638,9 @@ labar -V
 # SEE ALSO
 
 *strftime*(3), *alsamixer*(1)
+
+The StatusNotifierItem specification:
+https://specifications.freedesktop.org/status-notifier-item/latest
 
 # AUTHORS
 
