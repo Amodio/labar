@@ -228,31 +228,38 @@ typedef struct {
 	uint32_t *pixels; // Decoded pixel data
 } IconSurfaceCache;
 
-// Icon candidate for sorting and selection
+// Icon candidate for sorting and selection.
+// Scalable, regular, pixmaps, and symbolic SVGs have distinct priorities;
+// raster icons are ranked by their pixel dimensions.
 typedef struct {
 	char *path;
-	int size; // SVG: 999 (scalable), PNG: pixel dimension
+	int priority;
+	int size; // Raster dimensions in pixels (0 for SVGs)
+	int is_svg;
 } IconCandidate;
 
-// Comparison function for sorting icons (best to worst)
-// SVG (size=999) ranks highest, then PNG sorted by size descending
+// Comparison function for sorting icons (best to worst).
 static int
 compare_icons(const void *a, const void *b)
 {
-	IconCandidate *ic_a = (IconCandidate *)a;
-	IconCandidate *ic_b = (IconCandidate *)b;
+	const IconCandidate *ic_a = a;
+	const IconCandidate *ic_b = b;
 
-	// Larger size is better (SVG at 999 comes first)
-	return ic_b->size - ic_a->size;
+	if (ic_a->priority < ic_b->priority)
+		return 1;
+	if (ic_a->priority > ic_b->priority)
+		return -1;
+	return 0;
 }
 
 // Try to add a candidate icon at `path` to the candidates array.
-// `size_str` is the directory component that may contain a numeric size
-// (e.g. "48x48", "32", "scalable"); `is_svg` selects the priority value.
+// `size_str` is the directory component that may contain a numeric size;
+// scalable SVGs outrank regular SVGs, while symbolic SVGs are a last resort.
 // Returns 0 on success, -1 on realloc failure (caller should goto cleanup).
 static int
 try_add_candidate(IconCandidate **candidates, int *count, int *capacity,
-	const char *path, const char *size_str, int is_svg)
+	const char *path, const char *size_str, int is_svg, int is_scalable,
+	int is_symbolic)
 {
 	if (access(path, F_OK) != 0)
 		return 0;
@@ -267,14 +274,24 @@ try_add_candidate(IconCandidate **candidates, int *count, int *capacity,
 		*capacity = newcap;
 	}
 
-	int size = is_svg ? 999 : 0;
-	if (!is_svg)
+	int size = 0;
+	int priority;
+	if (is_svg) {
+		// Keep symbolic icons available, but prefer full-colour app icons.
+		priority = is_symbolic ? 0 : (is_scalable ? 1000000 : 999999);
+	} else {
 		sscanf(size_str, "%d", &size);
+		priority = size;
+	}
 
-	(*candidates)[*count].path = strdup(path);
-	if (!(*candidates)[*count].path)
+	IconCandidate *candidate = &(*candidates)[*count];
+	candidate->path = strdup(path);
+	if (!candidate->path)
 		return -1;
-	(*candidates)[(*count)++].size = size;
+	candidate->priority = priority;
+	candidate->size = size;
+	candidate->is_svg = is_svg;
+	(*count)++;
 	return 0;
 }
 
@@ -325,6 +342,12 @@ probe_theme(const char *theme_path, const char *icon_name,
 				if (n > 0)
 					size_str = l2->d_name;
 			}
+			// hicolor stores the type at the first level; some themes put
+			// it at the second level (e.g. apps/scalable).
+			int is_scalable = strcmp(l1->d_name, "scalable") == 0 ||
+				strcmp(l2->d_name, "scalable") == 0;
+			int is_symbolic = strcmp(l1->d_name, "symbolic") == 0 ||
+				strcmp(l2->d_name, "symbolic") == 0;
 
 			for (int e = 0; exts[e]; e++) {
 				char path[PATH_MAX];
@@ -332,7 +355,7 @@ probe_theme(const char *theme_path, const char *icon_name,
 					icon_name, exts[e]);
 				int is_svg = (e == 0);
 				if (try_add_candidate(candidates, count, capacity, path,
-						size_str, is_svg) < 0) {
+						size_str, is_svg, is_scalable, is_symbolic) < 0) {
 					closedir(l2_dir);
 					free(l1_path);
 					closedir(l1_dir);
@@ -443,11 +466,12 @@ find_best_icon(const char *icon_name)
 							goto cleanup;
 						}
 					}
-					// Pixmaps rank below sized PNGs but above 0
-					candidates[candidate_count].path = p;
-					candidates[candidate_count].size =
-						(e == 0) ? 998 : 1; // svg > png
-					candidate_count++;
+					// Pixmaps are a fallback below theme icons.
+					IconCandidate *candidate = &candidates[candidate_count++];
+					candidate->path = p;
+					candidate->priority = (e == 0) ? 999998 : 1;
+					candidate->size = 0;
+					candidate->is_svg = (e == 0);
 				} else {
 					free(p);
 				}
@@ -476,9 +500,12 @@ find_best_icon(const char *icon_name)
 	if (verbose >= 2) {
 		printf("[DBG²] Available icons for '%s' (best to worst):\n", icon_name);
 		for (int i = 0; i < candidate_count; i++) {
-			const char *type = (candidates[i].size == 999) ? "SVG" : "PNG";
-			printf("[DBG²]   #%d %s (%s, %dpx)\n", i, candidates[i].path, type,
-				candidates[i].size);
+			if (candidates[i].is_svg)
+				printf("[DBG²]   #%d %s (SVG, priority %d)\n", i,
+					candidates[i].path, candidates[i].priority);
+			else
+				printf("[DBG²]   #%d %s (PNG, %dpx)\n", i, candidates[i].path,
+					candidates[i].size);
 		}
 	}
 
