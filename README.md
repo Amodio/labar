@@ -92,7 +92,7 @@ On Alpine Linux:
 sudo apk add meson pkgconf wayland-dev wayland-protocols cairo-dev \
 librsvg-dev alsa-lib-dev scdoc clang-dev compiler-rt
 sudo apk add gtk4.0-dev # if you want the --config option
-sudo apk add elogind-dev # if you want the system tray
+sudo apk add elogind-dev # if you want the system tray, or: apk add basu-dev
 ```
 
 ## Installation
@@ -106,7 +106,7 @@ sudo meson install -C build/
 
 ```bash
 CC=clang meson setup build-debug/ -Dlibdir=lib -Db_lundef=false
-sudo meson install -C build-debug/
+sudo meson compile -C build-debug/
 ```
 
 Sanitizers ([Address](https://clang.llvm.org/docs/AddressSanitizer.html),
